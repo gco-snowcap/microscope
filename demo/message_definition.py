@@ -1,40 +1,37 @@
-import struct
+"""The ZMQ messages DASTARD publishes on its records port (see doc/BINARY_FORMATS.md in DASTARD): one frame, an
+Arrow IPC stream of records as one record batch. DASTARD puts every channel of a data block in one message; these
+demos send one record per message."""
+
 import time
+
 import numpy as np
+import pyarrow as pa
 
 
 class DastardPulse:
-    """Represent a single pulse record from DASTARD"""
-
-    version = 0
+    """Make the records port messages of one DASTARD channel"""
 
     def __init__(self, channelIndex, presamples, sampletime, voltsperarb):
         self.__dict__.update(locals())
-        self.serialnumber = 0
+        self.frame = 0
 
-    def packheader(self, data, trig_time=None, serialnumber=None):
-        # We'll report every sample as unsiged (odd # wordcodes) except for int16.
-        if data.dtype in {np.int64, np.uint64}:
-            wordcode, size = 7, 8
-        elif data.dtype in {np.int32, np.uint32}:
-            wordcode, size = 5, 4
-        elif data.dtype == np.uint16:
-            wordcode, size = 3, 2
-        elif data.dtype == np.int16:
-            wordcode, size = 2, 2
-        elif data.dtype in {np.int8, np.uint8}:
-            wordcode, size = 1, 1
-        else:
-            raise ValueError("Cannot handle numpy type {data.dtype}")
-
+    def message(self, data, trig_time=None):
+        """The ZMQ message (one frame, an Arrow IPC stream) of one record, `data` (uint16 or, for signed data, int16 samples)."""
+        if data.dtype.type not in {np.uint16, np.int16}:
+            raise ValueError(f"DASTARD records hold uint16 or int16 samples, not {data.dtype}")
         if trig_time is None:
-            trig_time = np.uint64(time.time() * 1e9)
-        if serialnumber is None:
-            serialnumber = self.serialnumber
-        self.serialnumber += size
-
-        fmt = "<HbbllffQQ"
-        header = struct.pack(
-            fmt, self.channelIndex, self.version, wordcode, self.presamples, len(data),
-            self.sampletime, self.voltsperarb, trig_time, serialnumber)
-        return header
+            trig_time = time.time_ns()
+        batch = pa.record_batch({
+            "channel_index": pa.array([self.channelIndex], pa.uint16()),
+            "trig_time": pa.array([trig_time], pa.timestamp("ns", tz="UTC")),
+            "trig_frame": pa.array([self.frame], pa.int64()),
+            "presamples": pa.array([self.presamples], pa.uint32()),
+            "sample_period": pa.array([self.sampletime], pa.float32()),
+            "volts_per_arb": pa.array([self.voltsperarb], pa.float32()),
+            "pulse": pa.array([data], pa.list_(pa.from_numpy_dtype(data.dtype))),
+        })
+        self.frame += len(data)
+        sink = pa.BufferOutputStream()
+        with pa.ipc.new_stream(sink, batch.schema) as writer:
+            writer.write_batch(batch)
+        return sink.getvalue().to_pybytes()

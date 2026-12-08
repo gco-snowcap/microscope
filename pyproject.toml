@@ -9,6 +9,7 @@ authors = [
 dependencies = [
     "pyqtgraph",
     "numpy",
+    "pyarrow",
     "pyyaml",
     "pyzmq",
 ]

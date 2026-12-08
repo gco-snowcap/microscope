@@ -34,8 +34,6 @@ pulseRecord = {ch: message_definition.DastardPulse(ch - chanmin, presamples, 2.5
 while True:
     channel = random.randrange(1, 21)
     thisdata = np.asarray(messagedata[channel], dtype=np.uint16)
-    header = pulseRecord[channel].packheader(thisdata)
     print(f"chan {channel:3d} message length {len(thisdata)}")
-    socket.send(header, zmq.SNDMORE)
-    socket.send(thisdata.data[:])
+    socket.send(pulseRecord[channel].message(thisdata))
     time.sleep(0.1)

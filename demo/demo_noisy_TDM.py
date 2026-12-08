@@ -49,8 +49,6 @@ while True:
     for chindex, noiselevel in zip((fbindex, errindex), (200, 50)):
         noise = noiselevel * rng.standard_normal(size=samples)
         thisdata = np.asarray(messagedata[chindex] + noise, dtype=messagedata[chindex].dtype)
-        header = pulseRecord[chindex].packheader(thisdata)
-        socket.send(header, zmq.SNDMORE)
-        socket.send(thisdata.data[:])
+        socket.send(pulseRecord[chindex].message(thisdata))
     print(f"chan {chnum:3d} message length {len(thisdata)}")
     time.sleep(0.1)

@@ -8,6 +8,9 @@ in up to 4 panels. Plots can include:
 * Power spectral densities of triggered records
 * Averages of several recent time-series or PSDs
 
+It reads the triggered records that [DASTARD](https://github.com/usnistgov/dastard) publishes on its records port
+(5502 by default) as Arrow record batches, described in DASTARD's `doc/BINARY_FORMATS.md`.
+
 ### Installation
 
 As of June 2025, Microscope is a pure-Python program. (It was originally written in C++, starting in

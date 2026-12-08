@@ -38,8 +38,6 @@ while True:
     lowpassnoise = (noise[:-2] + 2 * noise[1:-1] + noise[2:]) * 0.25 * noiserms
 
     thisdata = np.asarray(10000 + 1000 * channel + lowpassnoise, dtype=np.uint16)
-    header = pulseRecord[channel].packheader(thisdata)
     print(f"chan {channel:3d} message length {len(thisdata)}")
-    socket.send(header, zmq.SNDMORE)
-    socket.send(thisdata.data[:])
+    socket.send(pulseRecord[channel].message(thisdata))
     time.sleep(0.1)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import numpy as np
-import struct
+import pyarrow as pa
+import pyarrow.compute as pc
 from collections import deque
 from dataclasses import dataclass, replace
 from functools import cache
@@ -82,28 +83,31 @@ class DastardRecord:
     timebase: float
     voltsPerArb: float
     triggerTime_ns: np.uint64
-    frameIndex: np.uint16
+    frameIndex: np.int64
     record: np.ndarray
-
-    header_fmt = "<HBBIIffQQ"
-    data_fmt = ("b", "B", "<h", "<H", "<i", "<I", "<q", "<Q")
-    data_type = (np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64)
 
     @property
     def record_baseline_subtracted(self) -> np.ndarray:
         return self.record - self.record[:self.nPresamples - 1].mean()
 
     @classmethod
-    def fromBinary(cls, header: bytes, contents: bytes) -> DastardRecord:
-        values = struct.unpack(cls.header_fmt, header)
-        chanidx, version, typecode, nPresamples, nSamples, timebase, voltsPerArb, triggerTime_ns, frameIndex = values
-        assert version == 0
-        data_fmt = cls.data_fmt[typecode]
-        datatype = cls.data_type[typecode]
-        data = np.frombuffer(contents, dtype=data_fmt)
-
-        return DastardRecord(chanidx, datatype, nPresamples, nSamples, timebase, voltsPerArb,
-                             triggerTime_ns, frameIndex, data)
+    def fromArrow(cls, stream: bytes, channels: frozenset[int]) -> list[DastardRecord]:
+        """The records of `channels` in one message from DASTARD's records port: an Arrow IPC stream of every
+        channel's records from one data block (see doc/BINARY_FORMATS.md in DASTARD). Each record's samples are a
+        view into the message."""
+        table = pa.ipc.open_stream(stream).read_all()
+        table = table.filter(pc.is_in(table["channel_index"], value_set=pa.array(sorted(channels), pa.uint16())))
+        if table.num_rows == 0:
+            return []
+        table = table.combine_chunks()
+        pulses = table["pulse"].chunk(0)
+        samples, offsets = pulses.values.to_numpy(), pulses.offsets.to_numpy()
+        columns = zip(table["channel_index"].to_numpy(), table["presamples"].to_numpy(), table["sample_period"].to_numpy(),
+                      table["volts_per_arb"].to_numpy(), table["trig_time"].cast(pa.int64()).to_numpy(),
+                      table["trig_frame"].to_numpy(), offsets[:-1], offsets[1:])
+        return [DastardRecord(int(chanidx), samples.dtype.type, int(nPresamples), int(end - start), float(timebase),
+                              float(voltsPerArb), np.uint64(triggerTime_ns), frameIndex, samples[start:end])
+                for chanidx, nPresamples, timebase, voltsPerArb, triggerTime_ns, frameIndex, start, end in columns]
 
     def PSD(self) -> np.ndarray:
         window = windowFunction(self.nSamples)

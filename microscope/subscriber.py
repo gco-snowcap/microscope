@@ -2,7 +2,6 @@
 from PyQt5 import QtCore
 
 # Non-Qt imports
-import struct
 import zmq
 
 from .dastardrecord import DastardRecord
@@ -24,20 +23,19 @@ class ZMQSubscriber(QtCore.QObject):
         self.baseport = port
         self.address = f"tcp://{self.host}:{self.baseport}"
         self.socket.connect(self.address)
+        # DASTARD's messages hold every channel, so take them all and keep the records of `channels`.
+        self.socket.setsockopt(zmq.SUBSCRIBE, b"")
+        self.channels: frozenset[int] = frozenset()
         print(f"Collecting updates from dastard at {self.address}")
 
         self.quit_once = False
         self.running = False
 
-    @staticmethod
-    def stringcode(chanindex: int) -> bytes:
-        return struct.pack("<H", chanindex)
-
     def subscribe(self, chanindex: int) -> None:
-        self.socket.setsockopt(zmq.SUBSCRIBE, self.stringcode(chanindex))
+        self.channels |= {chanindex}
 
     def unsubscribe(self, chanindex: int) -> None:
-        self.socket.setsockopt(zmq.UNSUBSCRIBE, self.stringcode(chanindex))
+        self.channels -= {chanindex}
 
     def data_monitor_loop(self) -> None:
         if self.quit_once:
@@ -49,18 +47,15 @@ class ZMQSubscriber(QtCore.QObject):
             if self.socket.poll(100) == 0:
                 continue
 
-            msg = self.socket.recv_multipart()
+            stream = self.socket.recv()
             try:
-                header, contents = msg
-            except (ValueError, TypeError):
-                raise Exception(f"msg: `{msg}` should have two parts, but does not")
-            try:
-                record = DastardRecord.fromBinary(header, contents)
+                records = DastardRecord.fromArrow(stream, self.channels)
             except Exception as e:
-                print(f"Error processing pulse record is: {e}")
+                print(f"Error processing pulse records is: {e}")
                 return
 
-            self.pulserecord.emit(record)
+            for record in records:
+                self.pulserecord.emit(record)
 
         self.socket.close()
         self.quit_once = True
